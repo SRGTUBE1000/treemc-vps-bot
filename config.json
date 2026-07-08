@@ -1,0 +1,16 @@
+{
+    "owner_ids": [
+        1396473108495466506
+    ],
+    "storage": "sessions",
+    "cleanup_interval": 60,
+    "session_timeout": 3600,
+    "max_servers_per_user": 1,
+    "sshx_binary": "sshx",
+    "plans": {
+        "default": {
+            "duration": 3600,
+            "max_servers": 1
+        }
+    }
+}

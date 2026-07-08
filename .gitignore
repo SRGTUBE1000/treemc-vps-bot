@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.db
+.env
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+*.log
+logs/*.log
+sessions/*
+!sessions/.gitkeep
+*.pid
+*.zip
+*.tar.gz
