@@ -146,12 +146,13 @@ class SessionManager:
                 updated_at=utcnow_iso(),
             )
         )
-        await self.database.upsert_expiration(
-            discord_user_id=user_id,
-            expires_at=expires_at,
-            renewed_at=created_at,
-            plan_name=plan_name,
-        )
+        if expires_at is not None:
+            await self.database.upsert_expiration(
+                discord_user_id=user_id,
+                expires_at=expires_at,
+                renewed_at=created_at,
+                plan_name=plan_name,
+            )
 
         deployment = await self.database.get_deployment(user_id)
         if deployment is None:
@@ -222,6 +223,7 @@ class SessionManager:
 
         current_expiry = parse_iso_datetime(deployment.expires_at)
         if current_expiry is None:
+            # Deployment has no expiration (NO duration), renewing converts to timed
             current_expiry = utcnow()
 
         extension = additional_seconds or self.config.default_plan.duration

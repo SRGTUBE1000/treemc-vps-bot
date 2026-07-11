@@ -58,7 +58,7 @@ class DatabaseManager:
                     sshx_url TEXT,
                     pid INTEGER,
                     created_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL,
+                    expires_at TEXT,
                     updated_at TEXT NOT NULL,
                     plan_name TEXT NOT NULL,
                     session_log_path TEXT NOT NULL,
@@ -346,6 +346,7 @@ class DatabaseManager:
 
     @staticmethod
     def _deployment_from_row(row: sqlite3.Row) -> DeploymentRecord:
+        expires_at_val = row["expires_at"]
         return DeploymentRecord(
             discord_user_id=int(row["discord_user_id"]),
             username=str(row["username"]),
@@ -354,7 +355,7 @@ class DatabaseManager:
             sshx_url=row["sshx_url"],
             pid=row["pid"],
             created_at=str(row["created_at"]),
-            expires_at=str(row["expires_at"]),
+            expires_at=str(expires_at_val) if expires_at_val is not None else None,
             updated_at=str(row["updated_at"]),
             plan_name=str(row["plan_name"]),
             session_log_path=str(row["session_log_path"]),
