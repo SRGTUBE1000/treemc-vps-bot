@@ -36,6 +36,7 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
                 "\n".join(
                     [
                         f"User: {deployment.username}",
+                        f"Instance: {deployment.instance_name}",
                         f"Status: {deployment.status}",
                         f"Created: {deployment.created_at}",
                         f"Expires: {format_expiration(deployment.expires_at)}",

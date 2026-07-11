@@ -5,6 +5,7 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 
+from session_manager import InstanceSelectionError
 from utils.command_helpers import authorize, deployment_embed
 from utils.services import BotServices
 
@@ -13,8 +14,15 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
     """Register the stop command."""
 
     @tree.command(name="stop", description="Stop SSHX and keep the workspace.")
-    @app_commands.describe(user="The Discord user whose workspace should be stopped")
-    async def stop(interaction: discord.Interaction, user: discord.User) -> None:
+    @app_commands.describe(
+        user="The Discord user whose workspace should be stopped",
+        instance="Optional instance name when the user has multiple workspaces",
+    )
+    async def stop(
+        interaction: discord.Interaction,
+        user: discord.User,
+        instance: str | None = None,
+    ) -> None:
         if not await authorize(interaction, services):
             return
 
@@ -25,7 +33,11 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
         )
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        deployment = await services.session_manager.stop_session(user.id)
+        try:
+            deployment = await services.session_manager.stop_session(user.id, instance)
+        except InstanceSelectionError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
         if deployment is None:
             await interaction.followup.send(
                 f"No workspace exists for {user.mention}.",

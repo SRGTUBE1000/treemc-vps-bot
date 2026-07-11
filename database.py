@@ -50,8 +50,9 @@ class DatabaseManager:
                     created_at TEXT NOT NULL
                 );
 
-                CREATE TABLE IF NOT EXISTS Deployments (
-                    discord_user_id INTEGER PRIMARY KEY,
+                CREATE TABLE IF NOT EXISTS WorkspaceDeployments (
+                    discord_user_id INTEGER NOT NULL,
+                    instance_name TEXT NOT NULL,
                     username TEXT NOT NULL,
                     workspace_path TEXT NOT NULL,
                     status TEXT NOT NULL,
@@ -63,12 +64,14 @@ class DatabaseManager:
                     plan_name TEXT NOT NULL,
                     session_log_path TEXT NOT NULL,
                     metadata_path TEXT NOT NULL,
+                    PRIMARY KEY (discord_user_id, instance_name),
                     FOREIGN KEY (discord_user_id) REFERENCES Users(discord_user_id) ON DELETE CASCADE,
                     FOREIGN KEY (plan_name) REFERENCES Plans(name)
                 );
 
-                CREATE TABLE IF NOT EXISTS Sessions (
-                    discord_user_id INTEGER PRIMARY KEY,
+                CREATE TABLE IF NOT EXISTS WorkspaceSessions (
+                    discord_user_id INTEGER NOT NULL,
+                    instance_name TEXT NOT NULL,
                     status TEXT NOT NULL,
                     pid INTEGER,
                     sshx_url TEXT,
@@ -78,14 +81,17 @@ class DatabaseManager:
                     log_path TEXT NOT NULL,
                     metadata_path TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
+                    PRIMARY KEY (discord_user_id, instance_name),
                     FOREIGN KEY (discord_user_id) REFERENCES Users(discord_user_id) ON DELETE CASCADE
                 );
 
-                CREATE TABLE IF NOT EXISTS Expiration (
-                    discord_user_id INTEGER PRIMARY KEY,
+                CREATE TABLE IF NOT EXISTS WorkspaceExpiration (
+                    discord_user_id INTEGER NOT NULL,
+                    instance_name TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
                     renewed_at TEXT NOT NULL,
                     plan_name TEXT NOT NULL,
+                    PRIMARY KEY (discord_user_id, instance_name),
                     FOREIGN KEY (discord_user_id) REFERENCES Users(discord_user_id) ON DELETE CASCADE,
                     FOREIGN KEY (plan_name) REFERENCES Plans(name)
                 );
@@ -106,7 +112,125 @@ class DatabaseManager:
                     """,
                     (plan_name, plan.duration, plan.max_servers, created_at),
                 )
+
+            self._migrate_legacy_tables(connection)
             connection.commit()
+
+    def _migrate_legacy_tables(self, connection: sqlite3.Connection) -> None:
+        """Copy single-workspace rows into the multi-instance tables once."""
+        if not self._table_exists(connection, "Deployments"):
+            return
+
+        has_new_rows = connection.execute(
+            "SELECT COUNT(*) FROM WorkspaceDeployments"
+        ).fetchone()[0]
+        if has_new_rows:
+            return
+
+        legacy_rows = connection.execute("SELECT * FROM Deployments").fetchall()
+        if not legacy_rows:
+            return
+
+        for row in legacy_rows:
+            connection.execute(
+                """
+                INSERT INTO WorkspaceDeployments (
+                    discord_user_id,
+                    instance_name,
+                    username,
+                    workspace_path,
+                    status,
+                    sshx_url,
+                    pid,
+                    created_at,
+                    expires_at,
+                    updated_at,
+                    plan_name,
+                    session_log_path,
+                    metadata_path
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["discord_user_id"],
+                    "session-1",
+                    row["username"],
+                    row["workspace_path"],
+                    row["status"],
+                    row["sshx_url"],
+                    row["pid"],
+                    row["created_at"],
+                    row["expires_at"],
+                    row["updated_at"],
+                    row["plan_name"],
+                    row["session_log_path"],
+                    row["metadata_path"],
+                ),
+            )
+
+        if self._table_exists(connection, "Sessions"):
+            for row in connection.execute("SELECT * FROM Sessions").fetchall():
+                connection.execute(
+                    """
+                    INSERT INTO WorkspaceSessions (
+                        discord_user_id,
+                        instance_name,
+                        status,
+                        pid,
+                        sshx_url,
+                        started_at,
+                        stopped_at,
+                        last_exit_code,
+                        log_path,
+                        metadata_path,
+                        updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["discord_user_id"],
+                        "session-1",
+                        row["status"],
+                        row["pid"],
+                        row["sshx_url"],
+                        row["started_at"],
+                        row["stopped_at"],
+                        row["last_exit_code"],
+                        row["log_path"],
+                        row["metadata_path"],
+                        row["updated_at"],
+                    ),
+                )
+
+        if self._table_exists(connection, "Expiration"):
+            for row in connection.execute("SELECT * FROM Expiration").fetchall():
+                connection.execute(
+                    """
+                    INSERT INTO WorkspaceExpiration (
+                        discord_user_id,
+                        instance_name,
+                        expires_at,
+                        renewed_at,
+                        plan_name
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["discord_user_id"],
+                        "session-1",
+                        row["expires_at"],
+                        row["renewed_at"],
+                        row["plan_name"],
+                    ),
+                )
+
+    @staticmethod
+    def _table_exists(connection: sqlite3.Connection, name: str) -> bool:
+        row = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (name,),
+        ).fetchone()
+        return row is not None
 
     async def upsert_user(self, record: UserRecord) -> None:
         """Insert or update a known Discord user."""
@@ -139,8 +263,9 @@ class DatabaseManager:
         with self._lock, self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO Deployments (
+                INSERT INTO WorkspaceDeployments (
                     discord_user_id,
+                    instance_name,
                     username,
                     workspace_path,
                     status,
@@ -153,8 +278,8 @@ class DatabaseManager:
                     session_log_path,
                     metadata_path
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(discord_user_id) DO UPDATE SET
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(discord_user_id, instance_name) DO UPDATE SET
                     username=excluded.username,
                     workspace_path=excluded.workspace_path,
                     status=excluded.status,
@@ -168,6 +293,7 @@ class DatabaseManager:
                 """,
                 (
                     record.discord_user_id,
+                    record.instance_name,
                     record.username,
                     record.workspace_path,
                     record.status,
@@ -191,8 +317,9 @@ class DatabaseManager:
         with self._lock, self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO Sessions (
+                INSERT INTO WorkspaceSessions (
                     discord_user_id,
+                    instance_name,
                     status,
                     pid,
                     sshx_url,
@@ -203,8 +330,8 @@ class DatabaseManager:
                     metadata_path,
                     updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(discord_user_id) DO UPDATE SET
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(discord_user_id, instance_name) DO UPDATE SET
                     status=excluded.status,
                     pid=excluded.pid,
                     sshx_url=excluded.sshx_url,
@@ -217,6 +344,7 @@ class DatabaseManager:
                 """,
                 (
                     record.discord_user_id,
+                    record.instance_name,
                     record.status,
                     record.pid,
                     record.sshx_url,
@@ -233,14 +361,16 @@ class DatabaseManager:
     async def upsert_expiration(
         self,
         discord_user_id: int,
+        instance_name: str,
         expires_at: str,
         renewed_at: str,
         plan_name: str,
     ) -> None:
-        """Insert or update a user's expiration row."""
+        """Insert or update a workspace expiration row."""
         await asyncio.to_thread(
             self._upsert_expiration_sync,
             discord_user_id,
+            instance_name,
             expires_at,
             renewed_at,
             plan_name,
@@ -249,6 +379,7 @@ class DatabaseManager:
     def _upsert_expiration_sync(
         self,
         discord_user_id: int,
+        instance_name: str,
         expires_at: str,
         renewed_at: str,
         plan_name: str,
@@ -256,38 +387,62 @@ class DatabaseManager:
         with self._lock, self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO Expiration (discord_user_id, expires_at, renewed_at, plan_name)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(discord_user_id) DO UPDATE SET
+                INSERT INTO WorkspaceExpiration (
+                    discord_user_id,
+                    instance_name,
+                    expires_at,
+                    renewed_at,
+                    plan_name
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(discord_user_id, instance_name) DO UPDATE SET
                     expires_at=excluded.expires_at,
                     renewed_at=excluded.renewed_at,
                     plan_name=excluded.plan_name
                 """,
-                (discord_user_id, expires_at, renewed_at, plan_name),
+                (discord_user_id, instance_name, expires_at, renewed_at, plan_name),
             )
             connection.commit()
 
-    async def get_deployment(self, discord_user_id: int) -> DeploymentRecord | None:
-        """Fetch a deployment by Discord user ID."""
-        return await asyncio.to_thread(self._get_deployment_sync, discord_user_id)
+    async def get_deployment(
+        self, discord_user_id: int, instance_name: str
+    ) -> DeploymentRecord | None:
+        """Fetch a deployment by Discord user ID and instance name."""
+        return await asyncio.to_thread(
+            self._get_deployment_sync, discord_user_id, instance_name
+        )
 
-    def _get_deployment_sync(self, discord_user_id: int) -> DeploymentRecord | None:
+    def _get_deployment_sync(
+        self, discord_user_id: int, instance_name: str
+    ) -> DeploymentRecord | None:
         with self._lock, self._connect() as connection:
             row = connection.execute(
-                "SELECT * FROM Deployments WHERE discord_user_id = ?",
-                (discord_user_id,),
+                """
+                SELECT * FROM WorkspaceDeployments
+                WHERE discord_user_id = ? AND instance_name = ?
+                """,
+                (discord_user_id, instance_name),
             ).fetchone()
         return self._deployment_from_row(row) if row else None
 
-    async def get_session(self, discord_user_id: int) -> SessionRecord | None:
-        """Fetch a session row by Discord user ID."""
-        return await asyncio.to_thread(self._get_session_sync, discord_user_id)
+    async def get_session(
+        self, discord_user_id: int, instance_name: str
+    ) -> SessionRecord | None:
+        """Fetch a session row by Discord user ID and instance name."""
+        return await asyncio.to_thread(
+            self._get_session_sync, discord_user_id, instance_name
+        )
 
-    def _get_session_sync(self, discord_user_id: int) -> SessionRecord | None:
+    def _get_session_sync(
+        self, discord_user_id: int, instance_name: str
+    ) -> SessionRecord | None:
         with self._lock, self._connect() as connection:
             row = connection.execute(
-                "SELECT * FROM Sessions WHERE discord_user_id = ?",
-                (discord_user_id,),
+                """
+                SELECT * FROM WorkspaceSessions
+                WHERE discord_user_id = ? AND instance_name = ?
+                """,
+                (discord_user_id, instance_name),
             ).fetchone()
         return self._session_from_row(row) if row else None
 
@@ -298,7 +453,26 @@ class DatabaseManager:
     def _list_deployments_sync(self) -> list[DeploymentRecord]:
         with self._lock, self._connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM Deployments ORDER BY created_at ASC"
+                """
+                SELECT * FROM WorkspaceDeployments
+                ORDER BY created_at ASC, instance_name ASC
+                """
+            ).fetchall()
+        return [self._deployment_from_row(row) for row in rows]
+
+    async def list_user_deployments(self, discord_user_id: int) -> list[DeploymentRecord]:
+        """Return every deployment owned by one Discord user."""
+        return await asyncio.to_thread(self._list_user_deployments_sync, discord_user_id)
+
+    def _list_user_deployments_sync(self, discord_user_id: int) -> list[DeploymentRecord]:
+        with self._lock, self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM WorkspaceDeployments
+                WHERE discord_user_id = ?
+                ORDER BY created_at ASC, instance_name ASC
+                """,
+                (discord_user_id,),
             ).fetchall()
         return [self._deployment_from_row(row) for row in rows]
 
@@ -311,8 +485,10 @@ class DatabaseManager:
             rows = connection.execute(
                 """
                 SELECT d.*
-                FROM Deployments d
-                INNER JOIN Expiration e ON e.discord_user_id = d.discord_user_id
+                FROM WorkspaceDeployments d
+                INNER JOIN WorkspaceExpiration e
+                    ON e.discord_user_id = d.discord_user_id
+                    AND e.instance_name = d.instance_name
                 WHERE e.expires_at <= ?
                 ORDER BY e.expires_at ASC
                 """,
@@ -320,28 +496,50 @@ class DatabaseManager:
             ).fetchall()
         return [self._deployment_from_row(row) for row in rows]
 
-    async def delete_user_records(self, discord_user_id: int) -> None:
-        """Delete all database rows associated with a user."""
-        await asyncio.to_thread(self._delete_user_records_sync, discord_user_id)
+    async def delete_user_records(self, discord_user_id: int, instance_name: str) -> None:
+        """Delete all database rows associated with one workspace instance."""
+        await asyncio.to_thread(
+            self._delete_user_records_sync, discord_user_id, instance_name
+        )
 
-    def _delete_user_records_sync(self, discord_user_id: int) -> None:
+    def _delete_user_records_sync(self, discord_user_id: int, instance_name: str) -> None:
         with self._lock, self._connect() as connection:
             connection.execute(
-                "DELETE FROM Expiration WHERE discord_user_id = ?",
-                (discord_user_id,),
+                """
+                DELETE FROM WorkspaceExpiration
+                WHERE discord_user_id = ? AND instance_name = ?
+                """,
+                (discord_user_id, instance_name),
             )
             connection.execute(
-                "DELETE FROM Sessions WHERE discord_user_id = ?",
-                (discord_user_id,),
+                """
+                DELETE FROM WorkspaceSessions
+                WHERE discord_user_id = ? AND instance_name = ?
+                """,
+                (discord_user_id, instance_name),
             )
             connection.execute(
-                "DELETE FROM Deployments WHERE discord_user_id = ?",
-                (discord_user_id,),
+                """
+                DELETE FROM WorkspaceDeployments
+                WHERE discord_user_id = ? AND instance_name = ?
+                """,
+                (discord_user_id, instance_name),
             )
-            connection.execute(
-                "DELETE FROM Users WHERE discord_user_id = ?",
+
+            remaining = connection.execute(
+                """
+                SELECT COUNT(*)
+                FROM WorkspaceDeployments
+                WHERE discord_user_id = ?
+                """,
                 (discord_user_id,),
-            )
+            ).fetchone()[0]
+            if remaining == 0:
+                connection.execute(
+                    "DELETE FROM Users WHERE discord_user_id = ?",
+                    (discord_user_id,),
+                )
+
             connection.commit()
 
     @staticmethod
@@ -349,6 +547,7 @@ class DatabaseManager:
         expires_at_val = row["expires_at"]
         return DeploymentRecord(
             discord_user_id=int(row["discord_user_id"]),
+            instance_name=str(row["instance_name"]),
             username=str(row["username"]),
             workspace_path=str(row["workspace_path"]),
             status=str(row["status"]),
@@ -366,6 +565,7 @@ class DatabaseManager:
     def _session_from_row(row: sqlite3.Row) -> SessionRecord:
         return SessionRecord(
             discord_user_id=int(row["discord_user_id"]),
+            instance_name=str(row["instance_name"]),
             status=str(row["status"]),
             pid=row["pid"],
             sshx_url=row["sshx_url"],

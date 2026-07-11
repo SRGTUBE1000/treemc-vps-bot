@@ -10,6 +10,7 @@ class SessionRecord:
     """Represents the runtime state of an SSHX process."""
 
     discord_user_id: int
+    instance_name: str
     status: str
     pid: int | None
     sshx_url: str | None

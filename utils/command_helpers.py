@@ -24,6 +24,7 @@ def deployment_embed(
     """Build an admin-facing embed for a deployment."""
     embed = discord.Embed(title=title, color=discord.Color.blurple())
     embed.add_field(name="Discord User", value=deployment.username, inline=False)
+    embed.add_field(name="Instance", value=deployment.instance_name, inline=True)
     embed.add_field(name="Status", value=deployment.status, inline=True)
     embed.add_field(name="PID", value=str(deployment.pid or "N/A"), inline=True)
     embed.add_field(name="Created", value=deployment.created_at, inline=False)
@@ -55,10 +56,11 @@ async def send_workspace_dm(
         value=format_expiration(deployment.expires_at),
         inline=False,
     )
+    embed.add_field(name="Instance", value=deployment.instance_name, inline=False)
     embed.add_field(
         name="Help",
         value=(
-            "Your workspace starts in your own `sessions/<USER_ID>/home` directory. "
+            "Your workspace starts in your own `sessions/<USER_ID>/<INSTANCE>/home` directory. "
             "Use the provided SSHX link to access it, and expect the session to be "
             "removed automatically after expiration."
         ),

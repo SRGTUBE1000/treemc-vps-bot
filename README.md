@@ -4,7 +4,7 @@ A production-ready Discord bot that lets trusted private-server administrators p
 
 Each deployment creates:
 
-- A dedicated workspace under `sessions/<USER_ID>/`
+- A dedicated workspace under `sessions/<USER_ID>/<INSTANCE>/`
 - A per-user `home`, `files`, and `logs` directory
 - A dedicated `sshx` collaborative terminal session
 - Automatic expiration and cleanup
@@ -13,15 +13,15 @@ This project is intentionally lightweight. It is **not** a VPS platform, **not**
 
 ## Overview
 
-TreeMC Discord Workspace provisions one temporary Linux workspace per Discord user. Admins control the full lifecycle through slash commands. The bot creates the folder structure, starts `sshx`, stores metadata in SQLite, DMs the target user their connection details, and removes expired deployments on a background timer.
+TreeMC Discord Workspace provisions temporary Linux workspaces for Discord users. Each user can now have multiple independent workspace instances, each with its own `sshx` process, filesystem path, metadata, and expiration. Admins control the full lifecycle through slash commands. The bot creates the folder structure, starts `sshx`, stores metadata in SQLite, DMs the target user their connection details, and removes expired deployments on a background timer.
 
 ## Features
 
 - Admin-only slash commands with strict `owner_ids` checks
-- One workspace per Discord user
+- Multiple independent workspaces per Discord user
 - Persistent SQLite state in `database.db`
-- Per-user metadata in `sessions/<USER_ID>/metadata.json`
-- Per-user SSHX session management with PID and URL tracking
+- Per-instance metadata in `sessions/<USER_ID>/<INSTANCE>/metadata.json`
+- Per-instance SSHX session management with PID and URL tracking
 - Automatic expiration cleanup
 - Graceful SSHX shutdown with `SIGINT`, `terminate()`, then `kill()`
 - Lightweight restricted shell wrapper
@@ -76,12 +76,12 @@ Edit `config.json`:
     "storage": "sessions",
     "cleanup_interval": 60,
     "session_timeout": 3600,
-    "max_servers_per_user": 1,
+    "max_servers_per_user": 4,
     "sshx_binary": "sshx",
     "plans": {
         "default": {
             "duration": 3600,
-            "max_servers": 1
+            "max_servers": 4
         }
     }
 }
@@ -125,7 +125,7 @@ Important Railway note:
 - `storage`: Base directory for all user workspaces
 - `cleanup_interval`: Background cleanup interval in seconds
 - `session_timeout`: Default session timeout in seconds
-- `max_servers_per_user`: Retained for plan compatibility, effectively limited to one workspace
+- `max_servers_per_user`: Maximum number of workspace instances each Discord user may have
 - `sshx_binary`: SSHX executable or absolute binary path
 - `plans.default.duration`: Default workspace lifetime in seconds
 - `plans.default.max_servers`: Default plan limit
@@ -134,12 +134,12 @@ Important Railway note:
 
 All commands are admin-only and return ephemeral responses.
 
-- `/deploy @user`: Create a workspace if one does not already exist
-- `/start @user`: Start SSHX again for an existing workspace
-- `/stop @user`: Stop SSHX and keep the workspace intact
-- `/restart @user`: Restart SSHX and DM the user a fresh session link
-- `/delete @user`: Stop SSHX, remove the workspace, and delete database rows
-- `/info @user`: Show detailed deployment state including the SSHX URL
+- `/deploy @user [instance]`: Create a new workspace instance, or return the named one if it already exists
+- `/start @user [instance]`: Start SSHX again for an existing workspace instance
+- `/stop @user [instance]`: Stop SSHX and keep the workspace intact
+- `/restart @user [instance]`: Restart SSHX and DM the user a fresh session link
+- `/delete @user [instance]`: Stop SSHX, remove the workspace, and delete database rows
+- `/info @user [instance]`: Show detailed deployment state including the SSHX URL
 - `/list`: Show every deployment with status, creation, expiration, and workspace path
 
 ## Architecture
@@ -158,24 +158,25 @@ Core modules:
 
 ## Workspace System
 
-Every user gets exactly one workspace:
+Every workspace instance gets its own isolated directory:
 
 ```text
 sessions/
     USER_ID/
-        home/
-        files/
-        logs/
-        metadata.json
+        INSTANCE/
+            home/
+            files/
+            logs/
+            metadata.json
 ```
 
 Design rules:
 
-- Process `cwd` is always `sessions/<USER_ID>/home`
+- Process `cwd` is always `sessions/<USER_ID>/<INSTANCE>/home`
 - `HOME`, `USER`, and `SHELL` are set for each workspace session
 - The restricted shell prevents obvious host-management commands
-- Commands are logged to `sessions/<USER_ID>/logs/commands.log`
-- SSHX output is logged to `sessions/<USER_ID>/logs/sshx.log`
+- Commands are logged to `sessions/<USER_ID>/<INSTANCE>/logs/commands.log`
+- SSHX output is logged to `sessions/<USER_ID>/<INSTANCE>/logs/sshx.log`
 
 ## Database Schema
 

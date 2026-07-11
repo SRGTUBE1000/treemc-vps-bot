@@ -5,6 +5,7 @@ from __future__ import annotations
 import discord
 from discord import app_commands
 
+from session_manager import InstanceLimitError
 from utils.command_helpers import authorize, deployment_embed, send_workspace_dm
 from utils.helpers import parse_duration
 from utils.services import BotServices
@@ -16,12 +17,14 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
     @tree.command(name="deploy", description="Create a workspace for a trusted user.")
     @app_commands.describe(
         user="The Discord user who should receive a workspace",
-        duration="Duration: 30m, 2h, 1d, or NO for no limit"
+        duration="Duration: 30m, 2h, 1d, or NO for no limit",
+        instance="Optional instance name, such as alpha or build-2",
     )
     async def deploy(
         interaction: discord.Interaction,
         user: discord.User,
-        duration: str = "NO"
+        duration: str = "NO",
+        instance: str | None = None,
     ) -> None:
         if not await authorize(interaction, services):
             return
@@ -33,18 +36,29 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
         )
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        existing = await services.session_manager.get_session(user.id)
+        existing = (
+            await services.session_manager.get_session(user.id, instance)
+            if instance
+            else None
+        )
         created_new = existing is None
 
         try:
             deployment = await services.session_manager.create_session(
-                user.id, 
+                user.id,
                 str(user),
-                parse_duration(duration) if duration.strip().lower() != "no" else None
+                parse_duration(duration) if duration.strip().lower() != "no" else None,
+                instance_name=instance,
             )
         except ValueError as exc:
             await interaction.followup.send(
-                f"Invalid duration format. Expected e.g. 30m, 2h, 1d, or NO, got **{duration}**.",
+                str(exc),
+                ephemeral=True,
+            )
+            return
+        except InstanceLimitError as exc:
+            await interaction.followup.send(
+                str(exc),
                 ephemeral=True,
             )
             return
