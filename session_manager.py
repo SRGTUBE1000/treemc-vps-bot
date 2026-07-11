@@ -60,8 +60,16 @@ class SessionManager:
             )
         return self._managers[user_id]
 
-    async def create_session(self, user_id: int, username: str) -> DeploymentRecord:
-        """Create a workspace and launch SSHX, or return the existing deployment."""
+    async def create_session(
+        self, user_id: int, username: str, duration_seconds: int | None = None
+    ) -> DeploymentRecord:
+        """Create a workspace and launch SSHX, or return the existing deployment.
+        
+        Args:
+            user_id: Discord user ID
+            username: Discord username
+            duration_seconds: Optional duration in seconds. None means no expiration.
+        """
         existing = await self.database.get_deployment(user_id)
         if existing is not None:
             return existing
@@ -69,7 +77,11 @@ class SessionManager:
         plan_name = "default"
         plan = self.config.default_plan
         created_at = utcnow_iso()
-        expires_at = (utcnow() + timedelta(seconds=plan.duration)).isoformat()
+        # If duration_seconds is None, don't set expiration (NO limit)
+        if duration_seconds is not None:
+            expires_at = (utcnow() + timedelta(seconds=duration_seconds)).isoformat()
+        else:
+            expires_at = None
         paths = self._workspace_paths(user_id)
         manager = self._get_manager(user_id)
 

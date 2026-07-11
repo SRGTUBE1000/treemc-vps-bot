@@ -246,16 +246,19 @@ class SSHXManager:
         label: str,
     ) -> None:
         """Capture a SSHX output stream and extract the connection URL."""
+        ansi_escape = re.compile(r"\x1b\[[0-9;?]*[mK]")
         while not stream.at_eof():
             line = await stream.readline()
             if not line:
                 break
 
             decoded = line.decode("utf-8", errors="replace").rstrip()
-            self._append_sshx_log(f"{utcnow_iso()} | {label} | {decoded}\n")
-            self._logger.info("SSHX %s user_id=%s | %s", label, self.user_id, decoded)
+            # Strip ANSI escape codes before logging and URL extraction
+            cleaned = ansi_escape.sub("", decoded)
+            self._append_sshx_log(f"{utcnow_iso()} | {label} | {cleaned}\n")
+            self._logger.info("SSHX %s user_id=%s | %s", label, self.user_id, cleaned)
 
-            match = URL_PATTERN.search(decoded)
+            match = URL_PATTERN.search(cleaned)
             if match:
                 metadata = self._read_metadata()
                 metadata["sshx_url"] = match.group(0)

@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 
 from utils.command_helpers import authorize, deployment_embed, send_workspace_dm
+from utils.helpers import parse_duration
 from utils.services import BotServices
 
 
@@ -13,8 +14,15 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
     """Register the deploy command."""
 
     @tree.command(name="deploy", description="Create a workspace for a trusted user.")
-    @app_commands.describe(user="The Discord user who should receive a workspace")
-    async def deploy(interaction: discord.Interaction, user: discord.User) -> None:
+    @app_commands.describe(
+        user="The Discord user who should receive a workspace",
+        duration="Duration: 30m, 2h, 1d, or NO for no limit"
+    )
+    async def deploy(
+        interaction: discord.Interaction,
+        user: discord.User,
+        duration: str = "NO"
+    ) -> None:
         if not await authorize(interaction, services):
             return
 
@@ -29,7 +37,17 @@ def register(tree: app_commands.CommandTree, services: BotServices) -> None:
         created_new = existing is None
 
         try:
-            deployment = await services.session_manager.create_session(user.id, str(user))
+            deployment = await services.session_manager.create_session(
+                user.id, 
+                str(user),
+                parse_duration(duration) if duration.strip().lower() != "no" else None
+            )
+        except ValueError as exc:
+            await interaction.followup.send(
+                f"Invalid duration format. Expected e.g. 30m, 2h, 1d, or NO, got **{duration}**.",
+                ephemeral=True,
+            )
+            return
         except Exception as exc:
             services.deploy_logger.exception("Deploy failed for user_id=%s", user.id)
             await interaction.followup.send(
