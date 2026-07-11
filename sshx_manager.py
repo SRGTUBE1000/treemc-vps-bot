@@ -260,11 +260,13 @@ class SSHXManager:
 
             match = URL_PATTERN.search(cleaned)
             if match:
-                metadata = self._read_metadata()
-                metadata["sshx_url"] = match.group(0)
-                metadata["status"] = "running"
-                self._write_metadata(metadata)
-                self._startup_event.set()
+                cleaned_url = re.sub(r'\x1b\[[0-9;?]*[mK]', '', match.group(0))
+                if cleaned_url:
+                    metadata = self._read_metadata()
+                    metadata["sshx_url"] = cleaned_url
+                    metadata["status"] = "running"
+                    self._write_metadata(metadata)
+                    self._startup_event.set()
 
     async def _monitor_process(self) -> None:
         """Wait for process exit and persist runtime details."""
